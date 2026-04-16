@@ -1,0 +1,42 @@
+:root {
+  font-family:
+    'Avenir Next',
+    'Trebuchet MS',
+    'Segoe UI',
+    sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color: #1f160f;
+  background:
+    radial-gradient(circle at top, rgba(255, 255, 255, 0.48), transparent 35%),
+    linear-gradient(180deg, #afa28c 0%, #8b7040 55%, #e4a12e 100%);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
