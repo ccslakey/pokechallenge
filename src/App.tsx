@@ -1,17 +1,23 @@
-import { useDeferredValue, useEffect, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useState } from 'react';
 import { fetchOriginalPokemon, type PokemonRecord } from './api/pokemon';
+import { PokemonCard } from './components/PokemonCard';
+import { SavedTeamsList } from './components/SavedTeamsList';
+import { TeamBuilder } from './components/TeamBuilder';
+import { getDeviceId } from './lib/deviceId';
+import { formatPokemonName } from './lib/formatPokemonName';
+import {
+  createHttpTeamRepository,
+  type SavedTeam,
+  type TeamDraft,
+} from './lib/teamRepository';
+import { getTeamCoverage } from './lib/teamCoverage';
 import './App.css';
+import { MAX_TEAM_SIZE } from '../shared/teamTypes';
 
 type LoadState = 'idle' | 'loading' | 'success' | 'error';
 
 const EMPTY_TYPE_FILTER = '';
-
-function formatPokemonName(name: string): string {
-  return name
-    .split('-')
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
+const teamRepository = createHttpTeamRepository();
 
 function App() {
   const [pokemon, setPokemon] = useState<PokemonRecord[]>([]);
@@ -20,17 +26,19 @@ function App() {
   const [loadState, setLoadState] = useState<LoadState>('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
-  const [activePokemonId, setActivePokemonId] = useState<number | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [savedTeams, setSavedTeams] = useState<SavedTeam[]>([]);
+  const [savedTeamsLoadState, setSavedTeamsLoadState] = useState<LoadState>('idle');
+  const [savedTeamsErrorMessage, setSavedTeamsErrorMessage] = useState('');
+  const [draftName, setDraftName] = useState('');
+  const [draftPokemonIds, setDraftPokemonIds] = useState<number[]>([]);
+  const [teamSaveState, setTeamSaveState] = useState<'idle' | 'saving' | 'error'>(
+    'idle',
+  );
+  const [teamSaveMessage, setTeamSaveMessage] = useState('');
+  const [teamSaveErrorMessage, setTeamSaveErrorMessage] = useState('');
+  const [deviceId] = useState(() => getDeviceId());
 
   const deferredSearchTerm = useDeferredValue(searchTerm.trim().toLowerCase());
-
-  useEffect(() => {
-    return () => {
-      audioRef.current?.pause();
-      audioRef.current = null;
-    };
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -65,9 +73,58 @@ function App() {
     };
   }, [reloadKey]);
 
+  useEffect(() => {
+    let isDisposed = false;
+
+    async function loadSavedTeams() {
+      try {
+        setSavedTeamsLoadState('loading');
+        setSavedTeamsErrorMessage('');
+
+        const teams = await teamRepository.listTeams(deviceId);
+
+        if (isDisposed) {
+          return;
+        }
+
+        setSavedTeams(teams);
+        setSavedTeamsLoadState('success');
+      } catch (error) {
+        if (isDisposed) {
+          return;
+        }
+
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Something went wrong while loading saved teams.';
+
+        setSavedTeamsErrorMessage(message);
+        setSavedTeamsLoadState('error');
+      }
+    }
+
+    void loadSavedTeams();
+
+    return () => {
+      isDisposed = true;
+    };
+  }, [deviceId]);
+
   const typeOptions = Array.from(
     new Set(pokemon.flatMap((entry) => entry.types)),
   ).sort((left, right) => left.localeCompare(right));
+
+  const pokemonById = new Map<number, PokemonRecord>();
+  const draftPokemonCounts = new Map<number, number>();
+
+  for (const entry of pokemon) {
+    pokemonById.set(entry.id, entry);
+  }
+
+  for (const pokemonId of draftPokemonIds) {
+    draftPokemonCounts.set(pokemonId, (draftPokemonCounts.get(pokemonId) ?? 0) + 1);
+  }
 
   const filteredPokemon = pokemon.filter((entry) => {
     const matchesName =
@@ -82,34 +139,94 @@ function App() {
   const isLoading = loadState === 'loading';
   const isError = loadState === 'error';
   const showEmptyState = loadState === 'success' && filteredPokemon.length === 0;
+  const isPokemonDataReady = loadState === 'success';
+  const isDraftFull = draftPokemonIds.length >= MAX_TEAM_SIZE;
+  const canSaveTeam =
+    teamSaveState !== 'saving' &&
+    draftName.trim().length > 0 &&
+    draftPokemonIds.length > 0 &&
+    draftPokemonIds.length <= MAX_TEAM_SIZE;
+  const draftCoverageState =
+    !isPokemonDataReady
+      ? 'loading'
+      : draftPokemonIds.length === 0
+        ? 'empty'
+        : 'ready';
+  const draftCoverage =
+    draftCoverageState === 'ready'
+      ? getTeamCoverage(draftPokemonIds, pokemonById)
+      : null;
 
-  async function playLegacyCry(entry: PokemonRecord) {
-    if (!entry.legacyCryUrl) {
-      setActivePokemonId(null);
+  function resetTeamFeedback() {
+    setTeamSaveMessage('');
+    setTeamSaveErrorMessage('');
+    setTeamSaveState('idle');
+  }
+
+  function handleDraftNameChange(value: string) {
+    resetTeamFeedback();
+    setDraftName(value);
+  }
+
+  function handleAddPokemonToDraft(pokemonId: number) {
+    if (draftPokemonIds.length >= MAX_TEAM_SIZE) {
+      setTeamSaveMessage('');
+      setTeamSaveErrorMessage('Team full. Remove a member before adding another Pokémon.');
+      setTeamSaveState('error');
+      return;
+    }
+
+    resetTeamFeedback();
+    setDraftPokemonIds((current) => [...current, pokemonId]);
+  }
+
+  function handleRemoveDraftMember(indexToRemove: number) {
+    resetTeamFeedback();
+    setDraftPokemonIds((current) =>
+      current.filter((_, index) => index !== indexToRemove),
+    );
+  }
+
+  async function handleSaveTeam() {
+    const trimmedName = draftName.trim();
+    const teamDraft: TeamDraft = {
+      name: trimmedName,
+      pokemonIds: draftPokemonIds,
+    };
+
+    if (!trimmedName) {
+      setTeamSaveMessage('');
+      setTeamSaveErrorMessage('Enter a team name before saving.');
+      setTeamSaveState('error');
+      return;
+    }
+
+    if (draftPokemonIds.length === 0) {
+      setTeamSaveMessage('');
+      setTeamSaveErrorMessage('Add at least one Pokémon before saving.');
+      setTeamSaveState('error');
       return;
     }
 
     try {
-      let audio = audioRef.current;
+      setTeamSaveState('saving');
+      setTeamSaveMessage('');
+      setTeamSaveErrorMessage('');
 
-      if (!audio) {
-        audio = new Audio();
-        audioRef.current = audio;
-        audio.addEventListener('ended', () => {
-          setActivePokemonId(null);
-        });
-        audio.addEventListener('error', () => {
-          setActivePokemonId(null);
-        });
-      }
+      const savedTeam = await teamRepository.createTeam(deviceId, teamDraft);
 
-      audio.pause();
-      audio.src = entry.legacyCryUrl;
-      audio.currentTime = 0;
-      setActivePokemonId(entry.id);
-      await audio.play();
-    } catch {
-      setActivePokemonId(null);
+      setSavedTeams((current) => [savedTeam, ...current]);
+      setSavedTeamsLoadState('success');
+      setDraftName('');
+      setDraftPokemonIds([]);
+      setTeamSaveState('idle');
+      setTeamSaveMessage(`Saved ${savedTeam.name}.`);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Something went wrong while saving the team.';
+
+      setTeamSaveState('error');
+      setTeamSaveErrorMessage(message);
     }
   }
 
@@ -121,9 +238,9 @@ function App() {
           <div>
             <h1>Original 151, one screen.</h1>
             <p className="hero-text">
-              Browse the first generation Pokédex with fast filters for name and
-              type, plus the classic front-facing sprites and legacy cries
-              pulled directly from PokéAPI.
+              Build Kanto teams on top of the first generation Pokédex, then save
+              them through a small API backed by Postgres. Filtering still happens
+              instantly in the browser while team persistence runs asynchronously.
             </p>
           </div>
           <p className="hero-meta">
@@ -132,6 +249,33 @@ function App() {
               : 'Loading the original lineup'}
           </p>
         </div>
+      </section>
+
+      <section className="team-layout">
+        <TeamBuilder
+          draftName={draftName}
+          draftPokemonIds={draftPokemonIds}
+          pokemonById={pokemonById}
+          isSaving={teamSaveState === 'saving'}
+          canSave={canSaveTeam}
+          saveMessage={teamSaveMessage}
+          saveErrorMessage={teamSaveErrorMessage}
+          coverage={draftCoverage}
+          coverageState={draftCoverageState}
+          onDraftNameChange={handleDraftNameChange}
+          onRemoveMember={handleRemoveDraftMember}
+          onSave={() => {
+            void handleSaveTeam();
+          }}
+        />
+
+        <SavedTeamsList
+          teams={savedTeams}
+          pokemonById={pokemonById}
+          loadState={savedTeamsLoadState}
+          errorMessage={savedTeamsErrorMessage}
+          isPokemonDataReady={isPokemonDataReady}
+        />
       </section>
 
       <section className="controls" aria-label="Pokémon filters">
@@ -197,51 +341,13 @@ function App() {
       {!isLoading && !isError && !showEmptyState ? (
         <section className="pokemon-grid" aria-live="polite">
           {filteredPokemon.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className="pokemon-card"
-                onClick={() => {
-                  void playLegacyCry(entry);
-                }}
-                aria-pressed={activePokemonId === entry.id}
-                aria-label={`Play ${formatPokemonName(entry.name)} legacy cry`}
-              >
-                <div className="pokemon-card-header">
-                  <span className="pokemon-number">
-                    #{String(entry.id).padStart(3, '0')}
-                  </span>
-                  <div className="pokemon-types">
-                    {entry.types.map((type) => (
-                      <span
-                        className="type-pill"
-                        data-type={type}
-                        key={`${entry.id}-${type}`}
-                      >
-                        {formatPokemonName(type)}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="sprite-frame">
-                  {entry.spriteUrl ? (
-                    <img
-                      src={entry.spriteUrl}
-                      alt={`${formatPokemonName(entry.name)} sprite`}
-                      loading="lazy"
-                      width="96"
-                      height="96"
-                    />
-                  ) : (
-                    <span className="sprite-fallback">No sprite</span>
-                  )}
-                </div>
-
-                <h2>{formatPokemonName(entry.name)}</h2>
-                
-              </button>
-            
+            <PokemonCard
+              key={entry.id}
+              entry={entry}
+              isDisabled={isDraftFull}
+              selectedCount={draftPokemonCounts.get(entry.id) ?? 0}
+              onSelect={handleAddPokemonToDraft}
+            />
           ))}
         </section>
       ) : null}

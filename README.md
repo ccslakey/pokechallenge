@@ -1,28 +1,75 @@
 # Pokédex 151
 
-Single-page React + TypeScript app that loads the original 151 Pokémon from [PokéAPI](https://pokeapi.co/) and lets you filter them by name or type.
+React + TypeScript Pokédex for the original 151 Pokémon with a team builder, saved teams, and type coverage UI. The frontend runs on Vite, the API runs on Express, and saved teams are stored in Postgres.
 
-## Setup
+## Prerequisites
+
+- Node.js 20+
+- npm
+- Postgres running locally
+
+## Project Setup
+
+1. Install dependencies:
 
 ```bash
 npm install
+```
+
+2. Create a local Postgres database if you do not already have one:
+
+```bash
+createdb pokechallenge
+```
+
+3. Create a `.env` file in the repo root:
+
+```env
+DATABASE_URL=postgres://<your-postgres-user>@localhost:5432/pokechallenge
+PORT=3001
+```
+
+If your Postgres setup uses a password or a different host/port, update the connection string accordingly.
+
+## Run Locally
+
+1. Apply the database schema:
+
+```bash
+npm run db:migrate
+```
+
+2. Start the API in one terminal:
+
+```bash
+npm run dev:server
+```
+
+3. Start the frontend in a second terminal:
+
+```bash
 npm run dev
 ```
 
-Production build:
+4. Open the Vite URL shown in the terminal, usually:
 
-```bash
-npm run build
+```text
+http://localhost:5173
 ```
 
-## Decisions
+The Vite dev server proxies `/api` requests to `http://localhost:3001`.
 
-- Vite + React + TypeScript keeps the setup fast and lightweight for a small client-side SPA.
-- The app calls PokéAPI directly in the browser because the dataset is public and limited to the first 151 Pokémon.
-- While a custom API or serving data locally would be able to serve this data in one call without needing promise.all, the complexity is not worth the value for a tiny demo project
-- The downside of this tradeoff is that there is a bottleneck in the network request to pokeapi - one call to get pokemon and 151 calls to get details on those. This is mostly fine on faster connections but slower ones will feel some pain. For a smaller data set like this, the next step to reduce these calls is to prebuild the dataset and serve it locally. (I did something like that in this project where I scraped, bundled, and minified JSON data to ship with front end code: https://github.com/ccslakey/player-career-arc) For a larger data set, it could be better served by an API I control.
-- Alternatively we could cache the normalized result in the browser. The first call will still be costly but repeat visits are nearly instant. PokéAPI’s docs explicitly recommend local caching.
-- Filtering is intentionally simple: one text search, one single-select type filter, and immediate client-side updates.
-- The app code is all currently contained in App.tsx, future improvements should include componetization and state held in a shared context.
-- Click a pokemon card to hear its original battle cry!
+## Useful Scripts
 
+- `npm run dev` starts the frontend only.
+- `npm run dev:server` starts the Express API in watch mode.
+- `npm run server` starts the Express API once.
+- `npm run db:migrate` applies `server/db/schema.sql` to the database in `.env`.
+- `npm run test` runs the API tests plus the client coverage/UI tests.
+- `npm run build` builds both the frontend and the server.
+
+## Notes
+
+- The server and migration scripts automatically load environment variables from `.env`.
+- Pokédex data still comes directly from PokéAPI in the browser.
+- Saved teams are stored in Postgres; type coverage is computed client-side and is not persisted.
