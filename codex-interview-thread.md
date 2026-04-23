@@ -411,3 +411,27 @@ Worked for 38s
 Updated README.md so the run instructions match the current project: Postgres setup, .env creation, npm run db:migrate, npm run dev:server, npm run dev, and the current script list.
 
 I also removed the stale client-only setup text and replaced it with the actual Vite + Express + Postgres workflow. I didn’t run tests, since this was a docs-only change.
+
+
+why did you set up those indexes in the schema
+9:32 PM
+
+
+
+Worked for 10s
+Two different reasons:
+
+teams_device_id_created_at_idx in schema.sql was the right one.
+
+It matches the main read path in postgresTeamRepository.ts: where teams.device_id = $1 and order by teams.created_at desc.
+That lets Postgres find “this device’s teams” without scanning the whole table, and return them in the same order the UI wants.
+team_members_team_id_slot_idx was intended to help the join/order path, but it’s actually redundant.
+
+The query joins team_members on team_members.team_id = teams.id and aggregates order by team_members.slot_index.
+But team_members already has primary key (team_id, slot_index), and that primary key already creates an index on those same columns.
+So this extra index duplicates work and usually should be removed.
+So the short version is:
+
+teams(device_id, created_at desc): good, directly supports the saved-teams query.
+team_members(team_id, slot_index): unnecessary, because the primary key already covers it.
+If you want, I can also show what the cleaned-up schema.sql should look like and explain how I’d talk through that in an interview.
